@@ -25,7 +25,9 @@ st.set_page_config(
 api_key = os.getenv("OPENAI_API_KEY")
 
 st.title("Sales Account Intelligence Agent")
-st.caption("Workflow: Intake agent → Web research agent → Brief generation agent.")
+st.caption(
+    "Workflow: Account Research Agent → Competitor Intelligence Agent → Sales Strategy Agent."
+)
 
 client = OpenAI(
     base_url="http://localhost:11434/v1",
@@ -288,41 +290,50 @@ def run_account_research_agent(**kwargs) -> str:
     prompt = f"""
 You are Agent 1: Account Research Agent.
 
-Your job is to analyze the prospective company using only the information provided below.
+You are researching the PROSPECT company for a sales representative.
+
+IMPORTANT DISTINCTION:
+- The prospect company is identified by: {kwargs["prospect_url"]}
+- The product being SOLD TO the prospect is: {kwargs["product_name"]}
+- {kwargs["product_name"]} is NOT a product owned or used by the prospect unless the supplied prospect website explicitly says so.
+- Never attribute the seller's product, value proposition, or capabilities to the prospect company.
+
+Use ONLY the prospect website evidence below.
 
 Focus on:
 - company strategy relevant to the product category
 - business and technology initiatives
-- leadership information
-- signals that may indicate a need for the product
-- facts that would be useful to a sales representative
+- leadership information explicitly found in the source
+- signals that may indicate a potential need for the seller's product
+- useful facts for a sales representative
 
 Do not invent facts.
-If something is not supported by the provided information, say "Not confirmed."
+Do not treat the user-supplied target buyer as confirmed company leadership.
+If something is not supported by the prospect website, say "Not confirmed."
+
+SELLER PRODUCT:
+{kwargs["product_name"]}
 
 PRODUCT CATEGORY:
 {kwargs["product_category"]}
 
-PRODUCT BEING SOLD:
-{kwargs["product_name"]}
-
-TARGET BUYER:
+USER-SUPPLIED TARGET BUYER:
 {kwargs["target_buyer"]}
 
 PROSPECT URL:
 {kwargs["prospect_url"]}
 
-WEBPAGE TITLE:
+PROSPECT PAGE TITLE:
 {kwargs["webpage_title"]}
 
 PROSPECT WEBSITE CONTENT:
 {kwargs["webpage_text"]}
 
-Return a concise research summary with these sections:
+Return:
 
 1. Company Strategy
 2. Relevant Business / Technology Signals
-3. Leadership Information
+3. Confirmed Leadership Information
 4. Sales-Relevant Findings
 5. Information Not Confirmed
 """
@@ -334,7 +345,8 @@ Return a concise research summary with these sections:
                 "role": "system",
                 "content": (
                     "You are a careful account research analyst. "
-                    "Use only the supplied evidence and do not invent unsupported facts."
+                    "Never confuse the seller's product with the prospect company's products. "
+                    "Use only supplied prospect evidence."
                 ),
             },
             {
@@ -342,7 +354,7 @@ Return a concise research summary with these sections:
                 "content": prompt,
             },
         ],
-        temperature=0.2,
+        temperature=0.1,
     )
 
     return response.choices[0].message.content
@@ -352,20 +364,16 @@ def run_competitor_agent(**kwargs) -> str:
     prompt = f"""
 You are Agent 2: Competitor Intelligence Agent.
 
-Your job is to analyze the competitor information provided by the sales representative.
-
-Determine:
-- whether competitors are directly mentioned in the supplied prospect information
-- areas where the competitors overlap with the product category
-- competitive risks
-- possible ways the sales representative could differentiate the product
+The sales representative supplied competitor websites for comparison.
 
 IMPORTANT:
-Do not claim that the prospect uses a competitor unless the supplied information proves it.
-Clearly distinguish direct evidence from possible competitive overlap.
-Do not invent facts.
+- A competitor appearing in COMPETITOR RESEARCH does NOT mean the prospect mentioned or uses that competitor.
+- Only call something a "Direct Prospect Mention" if the competitor name appears in the PROSPECT WEBSITE CONTENT.
+- Competitor website titles and descriptions are comparison evidence only.
+- Never claim that the prospect uses Microsoft, HubSpot, or any other competitor unless the prospect website explicitly says so.
+- Separate confirmed evidence from competitive analysis.
 
-PRODUCT:
+SELLER PRODUCT:
 {kwargs["product_name"]}
 
 PRODUCT CATEGORY:
@@ -377,15 +385,21 @@ VALUE PROPOSITION:
 PROSPECT WEBSITE CONTENT:
 {kwargs["webpage_text"]}
 
-COMPETITOR RESEARCH:
+COMPETITOR WEBSITE RESEARCH:
 {kwargs["competitor_text"]}
 
-Return these sections:
+Return:
 
-1. Direct Competitor Mentions
+1. Direct Prospect Competitor Mentions
+   State "None found in supplied prospect source" if there are none.
+
 2. Competitive Overlap
+   Compare the competitor offerings with the seller's product.
+
 3. Competitive Risks
+
 4. Differentiation Opportunities
+
 5. Information Not Confirmed
 """
 
@@ -396,7 +410,7 @@ Return these sections:
                 "role": "system",
                 "content": (
                     "You are a careful competitor intelligence analyst. "
-                    "Separate confirmed facts from assumptions and do not invent competitor relationships."
+                    "Do not confuse supplied competitor research with evidence that the prospect uses a competitor."
                 ),
             },
             {
@@ -404,32 +418,32 @@ Return these sections:
                 "content": prompt,
             },
         ],
-        temperature=0.2,
+        temperature=0.1,
     )
 
     return response.choices[0].message.content
 
 
 def run_sales_strategy_agent(account_research, competitor_analysis, **kwargs) -> str:
-    original_prompt = build_prompt_v2(
-        product_name=kwargs["product_name"],
-        product_category=kwargs["product_category"],
-        value_proposition=kwargs["value_proposition"],
-        prospect_url=kwargs["prospect_url"],
-        target_buyer=kwargs["target_buyer"],
-        webpage_title=kwargs["webpage_title"],
-        webpage_text=kwargs["webpage_text"],
-        competitor_text=kwargs["competitor_text"],
-        uploaded_text=kwargs["uploaded_text"],
-        article_links_text=kwargs["article_links_text"],
-    )
-
     prompt = f"""
-You are Agent 3: Sales Strategy and Report Agent.
+You are Agent 3: Sales Strategy and Final Report Agent.
 
-Your job is to create the final one-page sales account brief.
+Your goal is to help a sales representative SELL the product below TO the prospect company.
 
-Two specialized agents have already completed research.
+SELLER PRODUCT:
+{kwargs["product_name"]}
+
+PRODUCT CATEGORY:
+{kwargs["product_category"]}
+
+VALUE PROPOSITION:
+{kwargs["value_proposition"]}
+
+PROSPECT:
+{kwargs["prospect_url"]}
+
+TARGET BUYER:
+{kwargs["target_buyer"]}
 
 ACCOUNT RESEARCH AGENT OUTPUT:
 {account_research}
@@ -437,14 +451,40 @@ ACCOUNT RESEARCH AGENT OUTPUT:
 COMPETITOR INTELLIGENCE AGENT OUTPUT:
 {competitor_analysis}
 
-Use those findings together with the original sales inputs below.
+OPTIONAL PRODUCT DOCUMENT:
+{kwargs["uploaded_text"]}
 
-Do not invent facts.
-Clearly distinguish confirmed information from sales hypotheses.
-Keep the final report concise, useful, and suitable for a sales representative.
+SOURCE LINKS:
+{kwargs["article_links_text"]}
 
-ORIGINAL REPORT REQUIREMENTS:
-{original_prompt}
+IMPORTANT RULES:
+- The seller's product is {kwargs["product_name"]}.
+- The prospect is NOT selling this product.
+- Recommend how {kwargs["product_name"]} could be positioned TO the prospect.
+- Do not recommend that the sales rep sell the prospect's own products.
+- Do not invent competitor relationships.
+- Do not invent leadership names.
+- Clearly label unsupported ideas as "Sales hypothesis."
+- Use only the supplied research.
+- Keep the result concise and suitable for a one-page sales brief.
+
+Create exactly these sections:
+
+# Account Intelligence Brief
+
+## Company Strategy
+
+## Competitor Mentions
+
+## Leadership Information
+
+## Product / Strategy Summary
+
+## Recommended Sales Angle
+
+## Suggested Outreach Message
+
+## Article Links
 """
 
     response = client.chat.completions.create(
@@ -453,8 +493,8 @@ ORIGINAL REPORT REQUIREMENTS:
             {
                 "role": "system",
                 "content": (
-                    "You are a sales strategy analyst creating a concise account brief. "
-                    "Use the supplied agent research and do not invent unsupported facts."
+                    "You create evidence-based sales account briefs. "
+                    "Always distinguish the product being sold from the prospect company's own products."
                 ),
             },
             {
@@ -462,7 +502,7 @@ ORIGINAL REPORT REQUIREMENTS:
                 "content": prompt,
             },
         ],
-        temperature=0.2,
+        temperature=0.1,
     )
 
     return response.choices[0].message.content
@@ -519,9 +559,9 @@ def generate_account_brief(prompt_style, **kwargs) -> str:
         **kwargs,
     )
 
-    st.success("Agent 3: Sales Strategy Agent completed")
+    st.success("Agent 3: Sales Strategy & Final Report Agent completed")
 
-    with st.expander("View Agent 3 Output"):
+    with st.expander("View Final Brief"):
         st.markdown(final_brief)
 
     return final_brief
