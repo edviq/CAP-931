@@ -27,15 +27,9 @@ api_key = os.getenv("OPENAI_API_KEY")
 st.title("Sales Account Intelligence Agent")
 st.caption("Workflow: Intake agent → Web research agent → Brief generation agent.")
 
-if not api_key:
-    st.error("OPENAI_API_KEY was not found. Check your .env file.")
-    st.stop()
-
-client = OpenAI(api_key=api_key)
-
-st.write(
-    "Enter product, prospect, competitor, and optional product-document details "
-    "to create a research-based sales account brief."
+client = OpenAI(
+    base_url="http://localhost:11434/v1",
+    api_key="ollama"
 )
 
 
@@ -290,7 +284,192 @@ List the source URLs used for the brief as bullet points.
 """
 
 
+def run_account_research_agent(**kwargs) -> str:
+    prompt = f"""
+You are Agent 1: Account Research Agent.
+
+Your job is to analyze the prospective company using only the information provided below.
+
+Focus on:
+- company strategy relevant to the product category
+- business and technology initiatives
+- leadership information
+- signals that may indicate a need for the product
+- facts that would be useful to a sales representative
+
+Do not invent facts.
+If something is not supported by the provided information, say "Not confirmed."
+
+PRODUCT CATEGORY:
+{kwargs["product_category"]}
+
+PRODUCT BEING SOLD:
+{kwargs["product_name"]}
+
+TARGET BUYER:
+{kwargs["target_buyer"]}
+
+PROSPECT URL:
+{kwargs["prospect_url"]}
+
+WEBPAGE TITLE:
+{kwargs["webpage_title"]}
+
+PROSPECT WEBSITE CONTENT:
+{kwargs["webpage_text"]}
+
+Return a concise research summary with these sections:
+
+1. Company Strategy
+2. Relevant Business / Technology Signals
+3. Leadership Information
+4. Sales-Relevant Findings
+5. Information Not Confirmed
+"""
+
+    response = client.chat.completions.create(
+        model="llama3.2:3b",
+        messages=[
+            {
+                "role": "system",
+                "content": (
+                    "You are a careful account research analyst. "
+                    "Use only the supplied evidence and do not invent unsupported facts."
+                ),
+            },
+            {
+                "role": "user",
+                "content": prompt,
+            },
+        ],
+        temperature=0.2,
+    )
+
+    return response.choices[0].message.content
+
+
+def run_competitor_agent(**kwargs) -> str:
+    prompt = f"""
+You are Agent 2: Competitor Intelligence Agent.
+
+Your job is to analyze the competitor information provided by the sales representative.
+
+Determine:
+- whether competitors are directly mentioned in the supplied prospect information
+- areas where the competitors overlap with the product category
+- competitive risks
+- possible ways the sales representative could differentiate the product
+
+IMPORTANT:
+Do not claim that the prospect uses a competitor unless the supplied information proves it.
+Clearly distinguish direct evidence from possible competitive overlap.
+Do not invent facts.
+
+PRODUCT:
+{kwargs["product_name"]}
+
+PRODUCT CATEGORY:
+{kwargs["product_category"]}
+
+VALUE PROPOSITION:
+{kwargs["value_proposition"]}
+
+PROSPECT WEBSITE CONTENT:
+{kwargs["webpage_text"]}
+
+COMPETITOR RESEARCH:
+{kwargs["competitor_text"]}
+
+Return these sections:
+
+1. Direct Competitor Mentions
+2. Competitive Overlap
+3. Competitive Risks
+4. Differentiation Opportunities
+5. Information Not Confirmed
+"""
+
+    response = client.chat.completions.create(
+        model="llama3.2:3b",
+        messages=[
+            {
+                "role": "system",
+                "content": (
+                    "You are a careful competitor intelligence analyst. "
+                    "Separate confirmed facts from assumptions and do not invent competitor relationships."
+                ),
+            },
+            {
+                "role": "user",
+                "content": prompt,
+            },
+        ],
+        temperature=0.2,
+    )
+
+    return response.choices[0].message.content
+
+
+def run_sales_strategy_agent(account_research, competitor_analysis, **kwargs) -> str:
+    original_prompt = build_prompt_v2(
+        product_name=kwargs["product_name"],
+        product_category=kwargs["product_category"],
+        value_proposition=kwargs["value_proposition"],
+        prospect_url=kwargs["prospect_url"],
+        target_buyer=kwargs["target_buyer"],
+        webpage_title=kwargs["webpage_title"],
+        webpage_text=kwargs["webpage_text"],
+        competitor_text=kwargs["competitor_text"],
+        uploaded_text=kwargs["uploaded_text"],
+        article_links_text=kwargs["article_links_text"],
+    )
+
+    prompt = f"""
+You are Agent 3: Sales Strategy and Report Agent.
+
+Your job is to create the final one-page sales account brief.
+
+Two specialized agents have already completed research.
+
+ACCOUNT RESEARCH AGENT OUTPUT:
+{account_research}
+
+COMPETITOR INTELLIGENCE AGENT OUTPUT:
+{competitor_analysis}
+
+Use those findings together with the original sales inputs below.
+
+Do not invent facts.
+Clearly distinguish confirmed information from sales hypotheses.
+Keep the final report concise, useful, and suitable for a sales representative.
+
+ORIGINAL REPORT REQUIREMENTS:
+{original_prompt}
+"""
+
+    response = client.chat.completions.create(
+        model="llama3.2:3b",
+        messages=[
+            {
+                "role": "system",
+                "content": (
+                    "You are a sales strategy analyst creating a concise account brief. "
+                    "Use the supplied agent research and do not invent unsupported facts."
+                ),
+            },
+            {
+                "role": "user",
+                "content": prompt,
+            },
+        ],
+        temperature=0.2,
+    )
+
+    return response.choices[0].message.content
+
+
 def generate_account_brief(prompt_style, **kwargs) -> str:
+    # V1 keeps the original single-agent workflow for comparison.
     if prompt_style == "V1":
         prompt = build_prompt_v1(
             product_name=kwargs["product_name"],
@@ -301,36 +480,36 @@ def generate_account_brief(prompt_style, **kwargs) -> str:
             webpage_title=kwargs["webpage_title"],
             webpage_text=kwargs["webpage_text"],
         )
-    else:
-        prompt = build_prompt_v2(
-            product_name=kwargs["product_name"],
-            product_category=kwargs["product_category"],
-            value_proposition=kwargs["value_proposition"],
-            prospect_url=kwargs["prospect_url"],
-            target_buyer=kwargs["target_buyer"],
-            webpage_title=kwargs["webpage_title"],
-            webpage_text=kwargs["webpage_text"],
-            competitor_text=kwargs["competitor_text"],
-            uploaded_text=kwargs["uploaded_text"],
-            article_links_text=kwargs["article_links_text"],
+
+        response = client.chat.completions.create(
+            model="llama3.2:3b",
+            messages=[
+                {
+                    "role": "system",
+                    "content": "You are careful, concise, and do not invent unsupported facts.",
+                },
+                {
+                    "role": "user",
+                    "content": prompt,
+                },
+            ],
+            temperature=0.2,
         )
 
-    response = client.chat.completions.create(
-        model="gpt-4o-mini",
-        messages=[
-            {
-                "role": "system",
-                "content": "You are careful, concise, and do not invent unsupported facts."
-            },
-            {
-                "role": "user",
-                "content": prompt
-            }
-        ],
-        temperature=0.2,
+        return response.choices[0].message.content
+
+    # V2 uses the new 3-agent workflow.
+    account_research = run_account_research_agent(**kwargs)
+
+    competitor_analysis = run_competitor_agent(**kwargs)
+
+    final_brief = run_sales_strategy_agent(
+        account_research=account_research,
+        competitor_analysis=competitor_analysis,
+        **kwargs,
     )
 
-    return response.choices[0].message.content
+    return final_brief
 
 
 def generate_fallback_brief_v2(
