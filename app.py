@@ -499,15 +499,30 @@ def generate_account_brief(prompt_style, **kwargs) -> str:
         return response.choices[0].message.content
 
     # V2 uses the new 3-agent workflow.
+    st.subheader("Multi-Agent Workflow")
+
     account_research = run_account_research_agent(**kwargs)
+    st.success("Agent 1: Account Research Agent completed")
+
+    with st.expander("View Agent 1 Output"):
+        st.markdown(account_research)
 
     competitor_analysis = run_competitor_agent(**kwargs)
+    st.success("Agent 2: Competitor Intelligence Agent completed")
+
+    with st.expander("View Agent 2 Output"):
+        st.markdown(competitor_analysis)
 
     final_brief = run_sales_strategy_agent(
         account_research=account_research,
         competitor_analysis=competitor_analysis,
         **kwargs,
     )
+
+    st.success("Agent 3: Sales Strategy Agent completed")
+
+    with st.expander("View Agent 3 Output"):
+        st.markdown(final_brief)
 
     return final_brief
 
